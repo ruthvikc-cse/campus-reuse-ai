@@ -165,7 +165,11 @@
         <div><label>Category</label><select id="category" class="field"><option>Books</option><option>Study Tools</option><option>Electronics</option><option>Mobiles</option><option>Accessories</option></select></div>
         <div><label>Condition</label><select id="condition" class="field"><option>Like new</option><option>Good</option><option>Fair</option></select></div>
         <div><label>Pickup location</label><input id="location" class="field" required placeholder="e.g., BMS College of Engineering"></div>
-        <div class="full"><label>Item Photo</label><input id="itemPhoto" class="field" type="file" accept="image/*"></div>
+        <div class="full">
+          <label for="itemPhoto">Item Photos <span class="muted">(select up to 5 images)</span></label>
+          <input id="itemPhoto" class="field" type="file" accept="image/*" multiple onchange="handlePhotoSelect(event)">
+          <div id="photoPreviewList" class="upload-previews"></div>
+        </div>
         <div class="full">
           <div class="label-row">
             <label for="detail">Description</label>

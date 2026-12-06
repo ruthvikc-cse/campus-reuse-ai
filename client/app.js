@@ -11,6 +11,13 @@ let refreshing = false;
 let pendingRefresh = false;
 let rtTimer = null;
 
+// Multi-image upload & product gallery state
+const MAX_PHOTOS = 5;
+let selectedPhotos = [];
+let activeGalleryImages = [];
+let activeGalleryIndex = 0;
+let galleryTouchStartX = 0;
+
 // AI search state shared with ai.js
 let aiSearchIds = null;
 let aiSearchMsg = "";
@@ -29,10 +36,31 @@ function esc(s) {
   }[c]));
 }
 
+function isValidImgStr(s) {
+  return /^(https?:\/\/|data:image\/)/i.test(String(s || "").trim());
+}
+
+function getProductImages(p) {
+  const raw = p && typeof p === "object" ? p.image : p;
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map(u => String(u || "").trim()).filter(isValidImgStr);
+  }
+  const s = String(raw).trim();
+  if (s.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed)) {
+        return parsed.map(u => String(u || "").trim()).filter(isValidImgStr);
+      }
+    } catch (_) {}
+  }
+  return isValidImgStr(s) ? [s] : [];
+}
+
 function safeImageUrl(url) {
-  const s = String(url || "").trim();
-  if (/^(https?:\/\/|data:image\/)/i.test(s)) return s;
-  return "";
+  const imgs = getProductImages(url);
+  return imgs[0] || "";
 }
 
 function money(n) {
@@ -48,8 +76,12 @@ function getVisual(p) {
 }
 
 function renderCard(p) {
+  const imgs = getProductImages(p);
+  const countBadge = imgs.length > 1
+    ? `<span class="photo-count-badge">📷 ${imgs.length}</span>`
+    : "";
   return `<article class="card" onclick="showDetail('${esc(p.id)}')">
-    <div class="photo"><span class="tag">${esc(p.category)}</span>${getVisual(p)}</div>
+    <div class="photo"><span class="tag">${esc(p.category)}</span>${getVisual(p)}${countBadge}</div>
     <div class="body">
       <div class="loc-pin">📍 ${esc(p.location || "Campus")}</div>
       <h3>${esc(p.name)}</h3><div class="desc">${esc(p.description)}</div>
@@ -207,7 +239,7 @@ async function refreshData(force) {
   }
 }
 
-/* ================= HOME ================= */
+/* ================= HOME & GALLERY ================= */
 function setCategory(cat) {
   activeCategory = cat;
   aiSearchIds = null;
@@ -253,6 +285,39 @@ function renderHome() {
     : '<div class="muted" style="grid-column:1/-1;text-align:center;padding:40px 0">No items match right now. Try “✨ AI Search” or tap “＋ Sell”.</div>';
 }
 
+function setGalleryImage(idx) {
+  if (!activeGalleryImages.length) return;
+  activeGalleryIndex = (idx + activeGalleryImages.length) % activeGalleryImages.length;
+  const mainImg = $("detailMainImg");
+  if (mainImg) mainImg.src = activeGalleryImages[activeGalleryIndex];
+  const counter = $("detailGalleryCount");
+  if (counter) counter.textContent = `${activeGalleryIndex + 1} / ${activeGalleryImages.length}`;
+  document.querySelectorAll("#detailThumbs .detail-thumb").forEach((el, i) => {
+    el.classList.toggle("active", i === activeGalleryIndex);
+    if (i === activeGalleryIndex) {
+      el.scrollIntoView({ behavior: "smooth", inline: "nearest", block: "nearest" });
+    }
+  });
+}
+
+function stepGallery(delta) {
+  setGalleryImage(activeGalleryIndex + delta);
+}
+
+function onGalleryTouchStart(e) {
+  if (e.touches && e.touches.length) {
+    galleryTouchStartX = e.touches[0].clientX;
+  }
+}
+
+function onGalleryTouchEnd(e) {
+  if (!e.changedTouches || !e.changedTouches.length || activeGalleryImages.length < 2) return;
+  const dx = e.changedTouches[0].clientX - galleryTouchStartX;
+  if (Math.abs(dx) > 40) {
+    stepGallery(dx < 0 ? 1 : -1);
+  }
+}
+
 function showDetail(id) {
   const p = allProducts.find(x => same(x.id, id));
   if (!p) {
@@ -272,8 +337,31 @@ function showDetail(id) {
       : `<button class="primary" style="font-size:16px;padding:14px 24px" onclick="openOfferModal('${esc(p.id)}','${esc(p.user_id)}',${Number(p.price)})">Request &amp; Make Offer</button>`;
   }
 
+  activeGalleryImages = getProductImages(p);
+  activeGalleryIndex = 0;
+
+  let galleryHtml;
+  if (activeGalleryImages.length) {
+    const hasMany = activeGalleryImages.length > 1;
+    galleryHtml = `<div class="detail-gallery">
+      <div class="detail-photo" ontouchstart="onGalleryTouchStart(event)" ontouchend="onGalleryTouchEnd(event)">
+        <img id="detailMainImg" src="${esc(activeGalleryImages[0])}" alt="${esc(p.name)}">
+        ${hasMany ? `<button type="button" class="gallery-nav gallery-prev" onclick="stepGallery(-1)" aria-label="Previous photo">‹</button>
+        <button type="button" class="gallery-nav gallery-next" onclick="stepGallery(1)" aria-label="Next photo">›</button>
+        <span id="detailGalleryCount" class="gallery-count">1 / ${activeGalleryImages.length}</span>` : ""}
+      </div>
+      ${hasMany ? `<div id="detailThumbs" class="detail-thumbs">
+        ${activeGalleryImages.map((u, i) => `<button type="button" class="detail-thumb ${i === 0 ? "active" : ""}" onclick="setGalleryImage(${i})" aria-label="View photo ${i + 1}"><img src="${esc(u)}" alt="${esc(p.name)} thumbnail ${i + 1}"></button>`).join("")}
+      </div>` : ""}
+    </div>`;
+  } else {
+    galleryHtml = `<div class="detail-gallery">
+      <div class="detail-photo"><div class="photo-emoji">${esc(p.emoji || "📦")}</div></div>
+    </div>`;
+  }
+
   $("detailContent").innerHTML = `<div class="detail-layout">
-    <div class="detail-photo">${getVisual(p)}</div>
+    ${galleryHtml}
     <div class="detail-content">
       <div class="loc-pin">📍 Pickup: ${esc(p.location || "Campus")}</div>
       <h2>${esc(p.name)}</h2>
@@ -493,7 +581,7 @@ function renderDashboard() {
     : empty("You have not listed any items for sale.");
 }
 
-/* ================= SELLING ================= */
+/* ================= SELLING & MULTI-PHOTO UPLOAD ================= */
 function openForm() {
   if (!currentUser) {
     openAuth();
@@ -510,6 +598,45 @@ function openForm() {
 function closeForm() {
   $("backdrop").style.display = "none";
   if (typeof closeSellAi === "function") closeSellAi();
+}
+
+function handlePhotoSelect(e) {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  for (const file of files) {
+    if (selectedPhotos.length >= MAX_PHOTOS) {
+      toast(`You can upload up to ${MAX_PHOTOS} photos per item.`);
+      break;
+    }
+    if (!file.type.startsWith("image/")) continue;
+    selectedPhotos.push({ file, previewUrl: URL.createObjectURL(file) });
+  }
+  e.target.value = "";
+  renderPhotoPreviews();
+}
+
+function removeSelectedPhoto(idx) {
+  const item = selectedPhotos[idx];
+  if (item) URL.revokeObjectURL(item.previewUrl);
+  selectedPhotos.splice(idx, 1);
+  renderPhotoPreviews();
+}
+
+function clearSelectedPhotos() {
+  selectedPhotos.forEach(item => URL.revokeObjectURL(item.previewUrl));
+  selectedPhotos = [];
+  renderPhotoPreviews();
+}
+
+function renderPhotoPreviews() {
+  const box = $("photoPreviewList");
+  if (!box) return;
+  box.innerHTML = selectedPhotos.map((item, i) => `
+    <div class="upload-thumb">
+      <img src="${esc(item.previewUrl)}" alt="Preview ${i + 1}">
+      <button type="button" onclick="removeSelectedPhoto(${i})" aria-label="Remove photo">×</button>
+    </div>
+  `).join("");
 }
 
 function compressImage(file, maxW = 900, q = 0.7) {
@@ -540,9 +667,10 @@ const blobToDataURL = b => new Promise((res, rej) => {
   f.readAsDataURL(b);
 });
 
-async function uploadImage(file) {
+async function uploadImage(file, idx = 0) {
   const blob = await compressImage(file);
-  const path = `${currentUser.id}/${Date.now()}.jpg`;
+  const rand = Math.random().toString(36).slice(2, 7);
+  const path = `${currentUser.id}/${Date.now()}-${idx}-${rand}.jpg`;
   const { error } = await db.storage.from(IMAGE_BUCKET).upload(path, blob, {
     contentType: "image/jpeg",
     cacheControl: "31536000"
@@ -565,9 +693,20 @@ async function addItem(e) {
   btn.textContent = "Preparing...";
   try {
     const c = $("category").value;
-    const file = $("itemPhoto").files[0];
-    btn.textContent = file ? "Uploading photo..." : "Publishing...";
-    const image = file ? await uploadImage(file) : "";
+    const filesToUpload = selectedPhotos.map(p => p.file);
+    const uploadedUrls = [];
+
+    for (let i = 0; i < filesToUpload.length; i++) {
+      btn.textContent = filesToUpload.length > 1
+        ? `Uploading photo ${i + 1}/${filesToUpload.length}...`
+        : "Uploading photo...";
+      uploadedUrls.push(await uploadImage(filesToUpload[i], i));
+    }
+
+    const image = uploadedUrls.length > 1
+      ? JSON.stringify(uploadedUrls)
+      : (uploadedUrls[0] || "");
+
     btn.textContent = "Publishing...";
 
     const { data, error } = await db.from("products").insert([{
@@ -586,6 +725,7 @@ async function addItem(e) {
 
     if (error) throw error;
     $("form").reset();
+    clearSelectedPhotos();
     closeForm();
     toast("Listing published!");
     if (data && data[0] && !allProducts.some(p => same(p.id, data[0].id))) {
